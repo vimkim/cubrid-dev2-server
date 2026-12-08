@@ -4,6 +4,21 @@ Languages: **English** | [한국어](README.ko.md)
 
 This directory documents how the `dev2` host (`Rocky Linux 9.6`, `intel_cpufreq` with passive `intel_pstate`) was permanently locked to the `performance` CPU frequency governor across reboots, along with the helper scripts created during the investigation ([RND-2534](http://jira.cubrid.com/browse/RND-2534)).
 
+## Recommended Tool: `cpuperf-tui`
+
+For inspecting, verifying, or safely switching CPU frequency policy across all 5 layers (`TuneD`, `tuned-ppd`, `cpupower.service`, `force-cpu-performance.service`, and kernel `sysfs`), use [vimkim/cpuperf-tui](https://github.com/vimkim/cpuperf-tui):
+
+```bash
+uv tool install git+https://github.com/vimkim/cpuperf-tui
+cpuperf status
+cpuperf verify --expect server-performance
+cpuperf plan --mode server-performance   # or tuned:balanced, cpupower:schedutil, desktop-ppd
+cpuperf apply --mode server-performance
+cpuperf tui
+```
+
+It automatically handles `tuned-ppd.service` masking and disables `force-cpu-performance.service` when switching away from `performance` so reboots do not silently overwrite your change.
+
 ## Final Conclusion: How `performance` Was Fixed Across Reboots
 
 ### True Root Cause (`tuned-ppd` D-Bus Activation)
@@ -110,7 +125,9 @@ The durable fix uses `tuned.service` as the single boot-time CPU policy owner, n
 | `2026-07-06` | Ran `apply-performance-governor-no-reboot.sh` (commit `fd300d4`) | Resolved the `cpupower.service` vs `tuned.service` conflict (`CPUPOWER_STOP_OPTS=""`, `cpupower.service` disabled, `tuned.service` set to `throughput-performance`), but did not update or mask `tuned-ppd`. Logs showed `throughput-performance` applied at `14:09` and reverted to `balanced` by `tuned-ppd` at `16:47` the same day. |
 | `2026-07-15` | `tuned-ppd` RCA + masking + boot guard | Updated `ppd_base_profile` / `ppd.conf`, masked `tuned-ppd.service`, and enabled `force-cpu-performance.service`. Persisted across reboots (confirmed `performance` after the `2026-12-07` reboot). |
 
-## Scripts in This Directory
+## Scripts in This Directory (Legacy Reference)
+
+> **Note**: Both shell scripts below are **legacy/historical reference scripts** from the July 2026 investigation, kept for offline fallback. Prefer [cpuperf-tui](https://github.com/vimkim/cpuperf-tui) for ongoing host inspection, verification, and policy changes.
 
 - `collect-cpupower-info.sh`: Collects CPUfreq, TuneD, `cpupower`, kernel, service state, boot ordering, and journal logs. Run before changes, after changes, and after reboot to compare effective governor and service ownership.
 - `apply-performance-governor-no-reboot.sh`: The 2026-07-06 no-reboot TuneD handover script. It backs up existing `cpupower` and TuneD state under `/root/cpupower-fix-backup/<timestamp>/`, clears `CPUPOWER_STOP_OPTS`, disables `cpupower.service`, enables `tuned.service` with `throughput-performance`, and creates a local `server-performance` TuneD fallback profile if governors are still not `performance`.

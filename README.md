@@ -136,7 +136,9 @@ reboots requires:
 - Running `force-cpu-performance.service` as a late-boot guard.
 
 See [cpu-performance/README.md](cpu-performance/README.md) ([한국어](cpu-performance/README.ko.md)) for the full RCA,
-maintainer SSOT guide, chronology of earlier attempts, verification commands, and helper scripts.
+maintainer SSOT guide, chronology of earlier attempts, verification commands, and legacy helper scripts.
+
+For interactive or scripted inspection, verification, and safe mode switching across all 5 CPU policy layers, use [cpuperf-tui](https://github.com/vimkim/cpuperf-tui) (`uv tool install git+https://github.com/vimkim/cpuperf-tui`, then `cpuperf status` / `plan` / `apply` / `tui`).
 
 ## Utility Scripts
 

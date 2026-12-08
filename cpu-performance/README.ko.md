@@ -4,6 +4,21 @@
 
 이 문서는 `dev2` 호스트(`Rocky Linux 9.6`, `intel_cpufreq` 및 passive `intel_pstate`)에서 재부팅 후에도 CPU frequency governor가 `performance`로 고정되도록 만든 최종 원리, 유지보수자용 SSOT·변경 가이드, 그리고 조사 과정의 보조 스크립트를 정리한 문서입니다 ([RND-2534](http://jira.cubrid.com/browse/RND-2534)).
 
+## 권장 도구: `cpuperf-tui`
+
+`TuneD`, `tuned-ppd`, `cpupower.service`, `force-cpu-performance.service`, 커널 `sysfs` 5개 레이어 전체를 점검·검증·전환할 때는 [vimkim/cpuperf-tui](https://github.com/vimkim/cpuperf-tui) 사용을 권장합니다.
+
+```bash
+uv tool install git+https://github.com/vimkim/cpuperf-tui
+cpuperf status
+cpuperf verify --expect server-performance
+cpuperf plan --mode server-performance   # 또는 tuned:balanced, cpupower:schedutil, desktop-ppd
+cpuperf apply --mode server-performance
+cpuperf tui
+```
+
+`tuned-ppd.service` 차단 여부를 함께 점검하고, 비-`performance` 모드로 전환할 때 `force-cpu-performance.service`를 자동으로 비활성화해 재부팅 후 설정이 되돌아가는 실수를 방지합니다.
+
 ## 최종 결론: `performance`가 재부팅 후에도 고정된 원리
 
 ### 진짜 근본 원인 (`tuned-ppd` D-Bus 활성화)
@@ -110,7 +125,9 @@ Rocky Linux 9에는 서로 다른 **두 개의 영구 전원 정책 레이어**�
 | `2026-07-06` | `apply-performance-governor-no-reboot.sh` 실행 (커밋 `fd300d4`) | `cpupower.service` 비활성화 및 `tuned.service` 전환으로 서비스 충돌은 해소했으나, `tuned-ppd`를 갱신·mask하지 않아 당일 `14:09` 적용 후 `16:47`에 `tuned-ppd`에 의해 `balanced`로 복귀했습니다. |
 | `2026-07-15` | `tuned-ppd` RCA + mask + 부팅 가드 적용 | `ppd_base_profile` / `ppd.conf` 갱신, `tuned-ppd.service` mask, `force-cpu-performance.service` 활성화 후 재부팅 간 유지 확인 (`2026-12-07` 재부팅 후에도 `performance` 유지). |
 
-## 이 디렉터리의 스크립트 안내
+## 이 디렉터리의 스크립트 안내 (레거시 참고용)
+
+> **참고**: 아래 두 셸 스크립트는 2026년 7월 조사 당시의 **레거시 참고용 스크립트**이며, 평상시 호스트 점검·검증·전환은 [cpuperf-tui](https://github.com/vimkim/cpuperf-tui) 사용을 권장합니다.
 
 - `collect-cpupower-info.sh`: CPUfreq, TuneD, `cpupower`, 커널, 서비스 상태, 부팅 순서, 저널 로그를 수집합니다. 변경 전/후 및 재부팅 후 실행해 실효 governor와 서비스 소유권을 비교할 때 사용합니다.
 - `apply-performance-governor-no-reboot.sh`: `2026-07-06` 시점의 무재부팅 TuneD 전환 스크립트입니다. `/root/cpupower-fix-backup/<timestamp>/`에 기존 상태를 백업하고 `CPUPOWER_STOP_OPTS`를 비운 뒤 `cpupower.service`를 비활성화하고 `tuned.service`를 `throughput-performance`(필요 시 로컬 `server-performance` 폴백)로 전환합니다.
