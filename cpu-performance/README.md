@@ -1,5 +1,7 @@
 # CPU Performance Governor (`dev2` Rocky Linux 9.6)
 
+Languages: **English** | [한국어](README.ko.md)
+
 This directory documents how the `dev2` host (`Rocky Linux 9.6`, `intel_cpufreq` with passive `intel_pstate`) was permanently locked to the `performance` CPU frequency governor across reboots, along with the helper scripts created during the investigation ([RND-2534](http://jira.cubrid.com/browse/RND-2534)).
 
 ## Final Conclusion: How `performance` Was Fixed Across Reboots
@@ -40,6 +42,64 @@ The durable fix uses `tuned.service` as the single boot-time CPU policy owner, n
 3. **Late boot guard (`force-cpu-performance.service`)**:
    - `/usr/local/sbin/force-cpu-performance` writes `performance` to `/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor` and `energy_performance_preference`, and `100` to `/sys/devices/system/cpu/intel_pstate/min_perf_pct`.
    - `/etc/systemd/system/force-cpu-performance.service` (`Type=oneshot`, `After=tuned.service cpupower.service power-profiles-daemon.service tuned-ppd.service`, `WantedBy=multi-user.target`) is enabled to enforce the policy after boot ordering completes.
+
+## Maintainer Guide: SSOT & How to Change Policy
+
+### What Is the SSOT on `dev2`?
+
+- **Primary policy SSOT**: `tuned.service`, managed through `sudo tuned-adm profile <profile>` (persisted in `/etc/tuned/active_profile`, with `/etc/tuned/profile_mode` set to `manual`).
+- **Critical boot-time override to be aware of**: `/etc/systemd/system/force-cpu-performance.service` runs `After=tuned.service ...` on every boot and executes `/usr/local/sbin/force-cpu-performance`, unconditionally writing `scaling_governor=performance`, `energy_performance_preference=performance`, and `intel_pstate/min_perf_pct=100`. **If you switch TuneD to a non-`performance` profile without disabling or removing `force-cpu-performance.service`, the next reboot will silently force `performance` back.**
+
+### Layer Ownership Table
+
+| Component / Path | Role on `dev2` | What Happens If You Change It |
+|---|---|---|
+| `tuned.service` (`/etc/tuned/active_profile`) | **Active SSOT** (`enabled` / `active`, `throughput-performance`) | Use `sudo tuned-adm profile <profile>` to switch TuneD profiles cleanly. |
+| `force-cpu-performance.service` (`/usr/local/sbin/force-cpu-performance`) | **Boot-time hard override** (`enabled` / `active (exited)`) | Must be disabled (`systemctl disable --now force-cpu-performance.service`) or removed before switching to any non-`performance` governor. |
+| `tuned-ppd.service` (`/etc/tuned/ppd_base_profile`, `/etc/tuned/ppd.conf`) | **Blocked (`masked`)** | Stays inactive and prevents D-Bus Power Profiles requests from resetting TuneD. Unmask only if re-enabling desktop GNOME/PPD power switching. |
+| `cpupower.service` (`/etc/sysconfig/cpupower`) | **Inactive (`disabled`)** | Editing `/etc/sysconfig/cpupower` has no effect while `cpupower.service` is disabled (and `tuned.service` declares a conflict with it). |
+| `/etc/default/cpupower` | **Ignored legacy file** | Left over from the `2025-09-11` Debian-style attempt; Rocky Linux 9 never reads it. |
+
+### How to Change Policy by Scenario
+
+- **Scenario A — Switch to another `performance`-governor TuneD profile** (for example `latency-performance` or `hpc-compute`):
+  ```bash
+  sudo tuned-adm profile latency-performance
+  ```
+  Nothing else needs to change; `force-cpu-performance.service` stays compatible and `tuned-ppd.service` remains masked.
+
+- **Scenario B — Switch to a non-`performance` TuneD profile on a headless server** (for example `balanced` / `schedutil` or `powersave`):
+  1. Disable (and optionally remove) the boot-time `performance` override so reboots do not undo your change:
+     ```bash
+     sudo systemctl disable --now force-cpu-performance.service
+     # Optional full removal:
+     # sudo rm -f /etc/systemd/system/force-cpu-performance.service /usr/local/sbin/force-cpu-performance
+     # sudo systemctl daemon-reload
+     ```
+  2. Switch TuneD to the desired profile:
+     ```bash
+     sudo tuned-adm profile balanced
+     ```
+  3. Keep `tuned-ppd.service` masked and `cpupower.service` disabled so `tuned.service` remains the single SSOT.
+
+- **Scenario C — Stop using TuneD and manage governor directly via `cpupower.service`**:
+  1. Disable/remove `force-cpu-performance.service` (as in Scenario B).
+  2. Disable TuneD:
+     ```bash
+     sudo systemctl disable --now tuned.service
+     ```
+  3. Edit `/etc/sysconfig/cpupower` with your target governor:
+     ```ini
+     CPUPOWER_START_OPTS="frequency-set -g <governor>"
+     CPUPOWER_STOP_OPTS=""
+     ```
+  4. Enable and start `cpupower.service`:
+     ```bash
+     sudo systemctl enable --now cpupower.service
+     ```
+
+- **Scenario D — Restore GNOME / desktop Power Profiles (PPD) switching**:
+  Follow the [Rollback](#rollback) procedure below.
 
 ## Chronology of Earlier Attempts (`RND-2534`)
 

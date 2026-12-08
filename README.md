@@ -13,7 +13,7 @@ Server-wide operational notes, IP allocations, and incident references are track
 | `justfile` | Locked Python (`uv`) recipes for roster ops, tests, and image builds |
 | `rocky8/`, `rocky9/`, `rocky9-ubi-init/`, `ubuntu24/` | Container image definitions (default roster image uses `rocky8`) |
 | [centos6/README.md](centos6/README.md) | Legacy CentOS 6 container run, SSH, and CUBRID build caveats |
-| [cpu-performance/README.md](cpu-performance/README.md) | Host CPU `performance` governor RCA, TuneD/`tuned-ppd` fix, and diagnostic scripts |
+| [cpu-performance/README.md](cpu-performance/README.md) ([한국어](cpu-performance/README.ko.md)) | Host CPU `performance` governor RCA, TuneD/`tuned-ppd` fix, SSOT guide, and scripts |
 | `utils/podman-multiexec.sh` | Batch script runner across filtered containers |
 
 ## Configure podman network (ipvlan)
@@ -135,8 +135,8 @@ reboots requires:
 - Setting `/etc/tuned/ppd_base_profile` and `/etc/tuned/ppd.conf` (`default`) to `performance` and masking `tuned-ppd.service` so D-Bus Power Profiles activation cannot revert TuneD to `balanced`/`schedutil`.
 - Running `force-cpu-performance.service` as a late-boot guard.
 
-See [cpu-performance/README.md](cpu-performance/README.md) for the full RCA,
-chronology of earlier attempts, verification commands, and helper scripts.
+See [cpu-performance/README.md](cpu-performance/README.md) ([한국어](cpu-performance/README.ko.md)) for the full RCA,
+maintainer SSOT guide, chronology of earlier attempts, verification commands, and helper scripts.
 
 ## Utility Scripts
 
