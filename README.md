@@ -1,23 +1,38 @@
-# How To Configure?
+# cubrid-dev2-server
+
+Provisioning and host tuning recipes for the CUBRID dev2 team's shared Linux server (`dev2`) and rootful Podman developer containers.
+Server-wide operational notes, IP allocations, and incident references are tracked in [RND-2534](http://jira.cubrid.com/browse/RND-2534).
+
+## Repository Guide
+
+| Path | Purpose |
+|---|---|
+| `podman-network.sh` | Creates the `dev2-net` ipvlan L2 network for Podman |
+| `containers.yaml` | Declarative container roster (`name`, `ip`, `user`, `enabled`) |
+| `run_dev_containers.py` | Roster observation, planning, and create-or-preserve CLI |
+| `justfile` | Locked Python (`uv`) recipes for roster ops, tests, and image builds |
+| `rocky8/`, `rocky9/`, `rocky9-ubi-init/`, `ubuntu24/` | Container image definitions (default roster image uses `rocky8`) |
+| [centos6/README.md](centos6/README.md) | Legacy CentOS 6 container run, SSH, and CUBRID build caveats |
+| [cpu-performance/README.md](cpu-performance/README.md) | Host CPU `performance` governor RCA, TuneD/`tuned-ppd` fix, and diagnostic scripts |
+| `utils/podman-multiexec.sh` | Batch script runner across filtered containers |
 
 ## Configure podman network (ipvlan)
 
-You might want to change the IP_RANGE.
+You might want to change the `IP_RANGE`.
 
 ```bash
 ./podman-network.sh
 ```
 
-It is known that such network drivers like ipvlan requires rootful podman,
-therefore you might need `sudo podman`.
+Network drivers such as `ipvlan` require rootful Podman, so `podman-network.sh` uses `sudo podman`.
 
-## Build Docker image (r8 with systemd)
+## Build container images
 
 ```bash
 just build
 ```
 
-or,
+or:
 
 ```bash
 sudo docker build -t local/r8-systemd ./rocky8
@@ -25,7 +40,7 @@ sudo docker build -t local/r8-systemd ./rocky8
 
 Both commands build the unversioned Docker image. The roster launcher defaults
 to `localhost/local/r8-systemd:250708-ubi-init`. To build that Podman image, run
-`just build-rocky8-ubi-init`.
+`just build-rocky8-ubi-init` (or `just build-ubuntu24` for the separate Ubuntu 24 image).
 
 ## Run containers
 
@@ -111,6 +126,18 @@ sudo and Podman executables and do not modify host containers. The
 `run-vk-ubun24` and `run-centos6-example` recipes are separate one-off image
 examples. They do not use the roster workflow.
 
+## Host CPU Performance Governor
+
+On Rocky Linux 9 (`dev2`), keeping the CPU governor at `performance` across
+reboots requires:
+
+- Using `tuned.service` with `throughput-performance` as the single primary policy owner (`cpupower.service` disabled because `tuned.service` conflicts with it).
+- Setting `/etc/tuned/ppd_base_profile` and `/etc/tuned/ppd.conf` (`default`) to `performance` and masking `tuned-ppd.service` so D-Bus Power Profiles activation cannot revert TuneD to `balanced`/`schedutil`.
+- Running `force-cpu-performance.service` as a late-boot guard.
+
+See [cpu-performance/README.md](cpu-performance/README.md) for the full RCA,
+chronology of earlier attempts, verification commands, and helper scripts.
+
 ## Utility Scripts
 
 ### podman-multiexec.sh
@@ -133,7 +160,7 @@ Examples:
   ./utils/podman-multiexec.sh -f nginx -s abc.sh -x                  # Actually execute
 ```
 
-#### ⚠️ Important Warnings
+#### Important Warnings
 
 - **Always include your username in the filter** to avoid affecting other users' containers
 - The filter supports regular expressions and wildcards due to podman's filtering capabilities
@@ -143,9 +170,7 @@ Examples:
 
 ## Q & A
 
-### ❓ Why is the Docker image so large and why are there so many layers? 2 GB?
-
-**💬 Answer:**
+### Why is the Docker image so large and why are there so many layers (2 GB)?
 
 The Dockerfile is intentionally structured with many layers and a larger final image size **not to optimize for the minimal image size**, but to **optimize for faster iterative development and rebuild times**.
 
@@ -162,9 +187,9 @@ If a smaller image is desired for production deployment, a separate, more optimi
 
 ### IP address already in use
 
-Once I recraeted the ipvlan network, and create a container with the previously used IP address, I got the following error:
+Once I recreated the ipvlan network, and created a container with the previously used IP address, I got the following error:
 
-```
+```text
 IP address already in use ...
 ```
 
@@ -175,7 +200,7 @@ Solution is the following. Caution: this will stop all podman processes and clea
 sudo ip netns list  # check for any leftover namespaces
 sudo ip netns delete <namespace_name>  # if any exist
 
-# Reload netowrk modules
+# Reload network modules
 sudo systemctl restart NetworkManager
 sudo systemctl restart systemd-networkd
 ```

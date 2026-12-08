@@ -67,13 +67,18 @@ creation, repair the account manually. A retry preserves the container.
 
 | Path                       | Purpose                                                                       |
 | -------------------------- | ----------------------------------------------------------------------------- |
+| `AGENTS.md`                | Concise agent workflow guidance for roster, checks, and reference docs        |
 | `podman-network.sh`        | Creates the `dev2-net` ipvlan L2 network (idempotent; reads `DEV/SUBNET/GW`)  |
 | `containers.yaml`          | Declarative roster: name → ip → user                                          |
 | `run_dev_containers.py`    | Roster observation, plan, and create-or-preserve execution                   |
 | `justfile`                 | Locked roster commands, verification, image builds, and one-off examples      |
+| `tests/`                   | CLI tests and offline inventory fixtures (`tests/fixtures/inventory.json`)    |
 | `rocky8/Dockerfile`        | Rocky 8.10 + systemd + sshd + dev tools (`@Development Tools`, cmake, ninja, jdk8, systemtap, ncurses) |
 | `rocky9/Dockerfile`        | Rocky 9.6 equivalent (uses `crb` repo where rocky8 used `powertools`)         |
+| `rocky9-ubi-init/Containerfile` | Minimal UBI 9 `ubi-init` + `httpd` test container definition             |
 | `ubuntu24/Dockerfile`      | **Non-systemd** Ubuntu 24 image — runs `sshd -D` via ENTRYPOINT; hardcodes user `vimkim` |
+| `centos6/README.md`        | Legacy CentOS 6 one-off run, manual `sshd`, and CUBRID build caveats          |
+| `cpu-performance/`         | Host CPU `performance` governor RCA (`README.md`) and TuneD/cpupower scripts  |
 | `utils/podman-multiexec.sh`| Copy & run a shell script across containers matching a name filter            |
 | `README.md`                | Human-facing setup notes + troubleshooting (IP-in-use, image-size FAQ)        |
 
@@ -90,10 +95,9 @@ creation, repair the account manually. A retry preserves the container.
 
 ## Known sharp edges (verify before relying on them)
 
-- `containers.yaml` has no per-entry `image:` field, so every container — including `pgsql*` / `mysql*` — currently defaults to `localhost/local/r8-systemd:250708-ubi-init`. The "pgsql/mysql" naming is aspirational; the images are still Rocky 8.
+- `run_dev_containers.py` supports an optional per-entry `image:` field, but none of the current entries in `containers.yaml` set it, so all roster containers — including `pgsql*` / `mysql*` — currently default to `localhost/local/r8-systemd:250708-ubi-init`. The "pgsql/mysql" naming is aspirational; the images are still Rocky 8.
 - `podman-network.sh`'s header comment says the default `IP_RANGE` is `192.168.4.100/25`, but the code default is `/24`. Trust the code.
 - `podman-multiexec.sh` redirects exec stderr to `/dev/null`, hiding *why* a remote script failed. Strip the `2>/dev/null` when debugging.
-- Empty root-owned file `./oom` at the repo root is an accidental artifact (likely from a sudo'd OOM dump); safe to remove.
 
 ---
 
@@ -122,6 +126,6 @@ just apply vimkim1
 
 - **Default to declarative changes.** If you need a new container, add it to `containers.yaml`, preview it with `just plan <name>`, and apply that name with `just apply <name>`.
 - **Preserve containers with declaration drift.** If a spec change must be applied, document it, remove the affected container, and apply that name. The named `/home` volume survives.
-- **Never `git add` the `oom` file or any `*.tar` / `*.img` build outputs.** This repo is configuration, not artifacts.
+- **Never `git add` accidental root-owned artifacts, `collected-*.txt` evidence outputs, or any `*.tar` / `*.img` build outputs.** This repo is configuration, not artifacts.
 - **Don't add multi-stage or distroless images** without retiring the layer-cache rebuild workflow first — see the README FAQ.
 - **Commit style follows conventional-commits**: `feat(<scope>):`, `fix(<scope>):`, `docs(<scope>):`, `refactor(<scope>):`, `clean(<scope>):`. Match it.

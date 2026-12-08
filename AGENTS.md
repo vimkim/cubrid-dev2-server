@@ -9,3 +9,7 @@ Use `just sync` for the locked Python environment and `just check` to run the
 lock and CLI tests. The [README](README.md#run-containers) documents offline
 fixtures, JSON output, sudo access, and partial provisioning failures. The
 Ubuntu and CentOS example recipes are separate from the roster workflow.
+
+See [cpu-performance/README.md](cpu-performance/README.md) for the host CPU
+`performance` governor configuration and RCA, and
+[centos6/README.md](centos6/README.md) for legacy CentOS 6 container notes.
