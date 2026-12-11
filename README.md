@@ -8,8 +8,8 @@ Server-wide operational notes, IP allocations, and incident references are track
 | Path | Purpose |
 |---|---|
 | `podman-network.sh` | Creates the `dev2-net` ipvlan L2 network for Podman |
-| `containers.yaml` | Declarative container roster (`name`, `ip`, `user`, `enabled`) |
-| `run_dev_containers.py` | Roster observation, planning, and create-or-preserve CLI |
+| `containers.yaml` | Declarative container roster (`name`, `ip`, `user`, `enabled`, optional limit overrides) |
+| `run_dev_containers.py` | Roster observation, planning, create-or-preserve, and live limit reconciliation CLI |
 | `justfile` | Locked Python (`uv`) recipes for roster ops, tests, and image builds |
 | `rocky8/`, `rocky9/`, `rocky9-ubi-init/`, `ubuntu24/` | Container image definitions (default roster image uses `rocky8`) |
 | [centos6/README.md](centos6/README.md) | Legacy CentOS 6 container run, SSH, and CUBRID build caveats |
@@ -52,6 +52,8 @@ environment without activation or an ambient PyYAML installation.
 just status --json
 just plan hornetmj1 hornetmj2 --json
 just apply hornetmj1 hornetmj2 --json
+just update-limits vimkim1 vimkim2
+just update-limits --apply vimkim1 vimkim2
 ```
 
 Edit `containers.yaml` before planning a roster change. `status` inspects all
@@ -61,6 +63,51 @@ to select a subset.
 creating any container. `just run-containers` is an alias for `just apply` and
 has the same selection requirement. Use `--config PATH` to select another YAML
 roster. Run `just` to list the available recipes.
+
+### Default resource limits and live reconciliation
+
+Every newly created container receives default cgroup v2 resource caps via
+`podman run` without needing extra YAML fields:
+
+- `--memory 64g` (`memory: 64g`)
+- `--memory-swap 64g` (`memory_swap: 64g`, i.e., `0` container swap so runaway builds fail fast in RAM instead of thrashing shared SATA swap)
+- `--pids-limit 4096` (`pids_limit: 4096`)
+- `--cpus 40` (`cpus: 40`, 50% of 80 host CPUs)
+
+`MemoryHigh` (`memory_high` / `memory_reservation`) is **explicitly omitted and
+rejected** in `containers.yaml`. The 2026-12-11 `dev2` outage showed that a
+`MemoryHigh` soft throttle without `systemd-oomd` traps containers in hours-long
+`reclaim_high` / swap thrashing without triggering an OOM kill; using a hard
+`MemoryMax` (`--memory 64g`) with workload OOM score adjustments lets the kernel
+reclaim immediately from runaway build/DB workers.
+
+Optional per-container overrides (`memory`, `memory_swap`, `pids_limit`, `cpus`)
+can be set on any entry in `containers.yaml`. When `memory` is overridden and
+`memory_swap` is omitted, `memory_swap` defaults to that container's `memory`
+value so swap remains `0`.
+
+Existing containers are preserved by `apply`, including uncapped or drifted
+containers. To inspect and align limits on running containers **without
+restarting them**, use `just update-limits`:
+
+```bash
+# Dry-run preview (default): inspects HostConfig and prints sudo podman update commands
+just update-limits
+just update-limits vimkim1 vimkim2
+
+# Apply non-destructive live updates (requires explicit names or --all)
+just update-limits --apply vimkim1 vimkim2
+just update-limits --apply --all
+```
+
+`update-limits` compares `HostConfig` (`Memory`, `MemorySwap`, `PidsLimit`,
+`NanoCpus` / `CpuQuota`) against the desired YAML defaults/overrides, skips
+`missing` and `stopped` containers safely, keeps compliant running containers
+untouched, and emits or runs `sudo podman update --memory ... --memory-swap ... --pids-limit ... --cpus ... <name>` for running containers with limit drift. Offline preview also works with `--offline`:
+
+```bash
+just update-limits hornetmj1 hornetmj2 hornetmj3 hornetmj4 vimkim1 yeunjun1 --offline tests/fixtures/inventory.json
+```
 
 Each entry accepts `enabled`, a Boolean that defaults to `true`. To retain a
 declaration without allowing creation, set `enabled: false`:
@@ -96,8 +143,12 @@ An inspection error stops the command. It does not mean that containers are
 missing. Preview commands do not create containers or change accounts.
 
 The JSON output has `schema_version`, `operation`, `source`, and sorted
-`containers` fields. Each container row includes its Boolean `enabled` setting.
-States are `missing`, `running`, or `stopped`.
+`containers` fields (`update-limits` also includes `mode`: `"dry-run"` or
+`"apply"`). Each container row includes its Boolean `enabled` setting,
+`desired_limits`, `observed_limits`, and `limits` (`"match"`, `"drift"`, or
+`null` for missing containers; `update-limits` rows also include
+`drifted_fields`, `action`, and `reason`). States are `missing`, `running`, or
+`stopped`.
 `declaration` compares the stored `spec-hash` label with the YAML entry. A
 matching label does not verify the actual image, mounts, account, or SSH access.
 `plan` includes the proposed command arguments and provisioning script. Errors

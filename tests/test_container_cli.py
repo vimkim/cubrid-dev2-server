@@ -58,6 +58,24 @@ if program == "sudo":
             fail("sudo: authentication failed")
     os.execvp("podman", ["podman"] + command)
 
+def parse_size(value):
+    units = {"b": 1, "k": 1024, "m": 1024 ** 2, "g": 1024 ** 3}
+    if value[-1:].lower() in units:
+        return int(value[:-1]) * units[value[-1:].lower()]
+    return int(value)
+
+def parse_limit_flags(argv):
+    limits = {}
+    if "--memory" in argv:
+        limits["memory_bytes"] = parse_size(argv[argv.index("--memory") + 1])
+    if "--memory-swap" in argv:
+        limits["memory_swap_bytes"] = parse_size(argv[argv.index("--memory-swap") + 1])
+    if "--pids-limit" in argv:
+        limits["pids_limit"] = int(argv[argv.index("--pids-limit") + 1])
+    if "--cpus" in argv:
+        limits["nano_cpus"] = int(round(float(argv[argv.index("--cpus") + 1]) * 1_000_000_000))
+    return limits
+
 containers = state["containers"]
 if program == "podman":
     if args[0] == "ps":
@@ -80,7 +98,21 @@ if program == "podman":
                 fail("unknown container ID")
             container_id = "changed-id" if failure == "inspect_id" else item["id"]
             config = {} if failure == "inspect_labels_missing" else {"Labels": {"spec-hash": item["hash"]} if item["hash"] is not None else None}
-            print(json.dumps([{"Id": container_id, "State": {"Running": item["running"]}, "Config": config}]))
+            raw_limits = item.get("limits", {})
+            host_config = {
+                "Memory": raw_limits.get("memory_bytes", 0),
+                "MemorySwap": raw_limits.get("memory_swap_bytes", 0),
+                "PidsLimit": raw_limits.get("pids_limit", 2048),
+                "NanoCpus": raw_limits.get("nano_cpus", 0),
+                "CpuPeriod": raw_limits.get("cpu_period", 0),
+                "CpuQuota": raw_limits.get("cpu_quota", 0),
+            }
+            if failure == "inspect_hostconfig_invalid":
+                host_config["Memory"] = "bad"
+            payload = {"Id": container_id, "State": {"Running": item["running"]}, "Config": config}
+            if failure != "inspect_hostconfig_missing":
+                payload["HostConfig"] = host_config
+            print(json.dumps([payload]))
     elif args[0] == "run":
         if failure == "run":
             fail("creation failed")
@@ -88,13 +120,33 @@ if program == "podman":
         if name in containers:
             fail("name is already in use")
         label = args[args.index("--label") + 1]
-        containers[name] = {"id": "created-" + name, "running": True, "hash": label.split("=", 1)[1]}
+        containers[name] = {
+            "id": "created-" + name,
+            "running": True,
+            "hash": label.split("=", 1)[1],
+            "limits": parse_limit_flags(args),
+        }
         save()
         if failure == "run_after_create":
             containers[name]["running"] = False
             save()
             fail("start failed after creation")
         print("bad ID" if failure == "run_bad_id" else "created-" + name)
+    elif args[0] == "update":
+        name = args[-1]
+        if failure == "update" or (failure == "update_delta" and name == "delta"):
+            fail("update failed")
+        if name not in containers:
+            fail("container missing")
+        if not containers[name]["running"]:
+            fail("container is stopped")
+        existing_limits = dict(containers[name].get("limits", {}))
+        existing_limits.update(parse_limit_flags(args))
+        existing_limits["cpu_period"] = 0
+        existing_limits["cpu_quota"] = 0
+        containers[name]["limits"] = existing_limits
+        save()
+        print(containers[name]["id"])
     elif args[0] == "exec":
         if failure == "provision":
             fail("account setup failed")
@@ -174,17 +226,17 @@ class ContainerCliTests(unittest.TestCase):
         if failure:
             env["FAKE_FAIL"] = failure
         return subprocess.run([sys.executable, str(CLI), operation, "--config", str(self.config), "--json", *args],
-                              cwd=ROOT, env=env, text=True, capture_output=True)
+                              cwd=ROOT, env=env, stdin=subprocess.DEVNULL, text=True, capture_output=True)
 
     def recipe(self, operation, *args, failure=None):
         env = dict(self.env)
         if failure:
             env["FAKE_FAIL"] = failure
         return subprocess.run(["just", operation, "--config", str(self.config), "--json", *args],
-                              cwd=ROOT, env=env, text=True, capture_output=True)
+                              cwd=ROOT, env=env, stdin=subprocess.DEVNULL, text=True, capture_output=True)
 
     def mutations(self):
-        return [call for call in self.calls() if call["program"] == "podman" and call["args"][0] in ("run", "exec")]
+        return [call for call in self.calls() if call["program"] == "podman" and call["args"][0] in ("run", "exec", "update")]
 
     def assert_success(self, process):
         self.assertEqual(process.returncode, 0, process.stderr)
@@ -266,8 +318,11 @@ class ContainerCliTests(unittest.TestCase):
         run = actual[0]["args"]
         self.assertEqual(run, ["run", "-d", "--name", "alpha", "--label", "spec-hash=" + preview["containers"][0]["desired_hash"],
                                "--network", "dev2-net", "--ip", "192.168.4.101", "--hostname", "alpha", "--systemd", "always",
-                               "--privileged", "-v", "vol-alpha:/home", "-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw",
+                               "--privileged", "--memory", "64g", "--memory-swap", "64g", "--pids-limit", "4096",
+                               "--cpus", "40", "-v", "vol-alpha:/home", "-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw",
                                "localhost/local/r8-systemd:250708-ubi-init"])
+        self.assertNotIn("memory.high", " ".join(run))
+        self.assertNotIn("--memory-reservation", run)
         state = self.state()
         for name, item in before.items():
             self.assertEqual(state["containers"][name], item)
@@ -320,12 +375,13 @@ class ContainerCliTests(unittest.TestCase):
         self.assertEqual(self.cli("apply", "alpha", "--offline=").returncode, 2)
         self.assertEqual(self.calls(), [])
         plain = subprocess.run([sys.executable, str(CLI), "status", "alpha", "--config", str(self.config),
-                                "--offline", str(fixture)], env=self.env, cwd=ROOT, text=True, capture_output=True)
+                                "--offline", str(fixture)], env=self.env, cwd=ROOT, stdin=subprocess.DEVNULL, text=True, capture_output=True)
         self.assertTrue(plain.stdout.startswith("OFFLINE fixture:"))
 
     def test_backend_errors_never_become_missing_and_preflight_all_selected(self):
         self.mixed_state()
-        for failure in ("sudo", "inventory", "inventory_json", "inventory_shape", "inspect", "inspect_json", "inspect_id", "inspect_labels_missing"):
+        for failure in ("sudo", "inventory", "inventory_json", "inventory_shape", "inspect", "inspect_json",
+                        "inspect_id", "inspect_labels_missing", "inspect_hostconfig_missing", "inspect_hostconfig_invalid"):
             with self.subTest(failure=failure):
                 result = self.cli("apply", "alpha", "bravo", failure=failure)
                 self.assertEqual(result.returncode, 1, result.stderr)
@@ -372,7 +428,7 @@ class ContainerCliTests(unittest.TestCase):
         self.write_state({"containers": {}, "groups": {}, "users": {}})
         env = dict(self.env, FAKE_FAIL="run_after_create")
         text_result = subprocess.run([sys.executable, str(CLI), "apply", "alpha", "--config", str(self.config)],
-                                     cwd=ROOT, env=env, text=True, capture_output=True)
+                                     cwd=ROOT, env=env, stdin=subprocess.DEVNULL, text=True, capture_output=True)
         self.assertEqual(text_result.returncode, 1)
         self.assertIn("status unknown", text_result.stdout)
         self.assertNotIn("Partially created", text_result.stdout)
@@ -458,7 +514,7 @@ class ContainerCliTests(unittest.TestCase):
         self.assertNotIn("bob", self.state()["users"])
         self.assertNotIn("dave", self.state()["users"])
         plain = subprocess.run([sys.executable, str(CLI), "status", "bravo", "--config", str(self.config)],
-                               cwd=ROOT, env=self.env, text=True, capture_output=True)
+                               cwd=ROOT, env=self.env, stdin=subprocess.DEVNULL, text=True, capture_output=True)
         self.assertEqual(plain.returncode, 0, plain.stderr)
         self.assertIn("disabled", plain.stdout)
 
@@ -514,12 +570,181 @@ class ContainerCliTests(unittest.TestCase):
         self.assertEqual(self.assert_success(self.recipe("apply", "bravo"))["containers"][0]["outcome"], "created")
 
     def test_default_commands_list_help_without_observation(self):
-        direct = subprocess.run([sys.executable, str(CLI)], cwd=ROOT, env=self.env, text=True, capture_output=True)
-        recipes = subprocess.run(["just"], cwd=ROOT, env=self.env, text=True, capture_output=True)
+        direct = subprocess.run([sys.executable, str(CLI)], cwd=ROOT, env=self.env, stdin=subprocess.DEVNULL, text=True, capture_output=True)
+        recipes = subprocess.run(["just"], cwd=ROOT, env=self.env, stdin=subprocess.DEVNULL, text=True, capture_output=True)
         self.assertEqual(direct.returncode, 0, direct.stderr)
-        self.assertIn("{status,plan,apply}", direct.stdout)
+        self.assertIn("{status,plan,apply,update-limits}", direct.stdout)
         self.assertEqual(recipes.returncode, 0, recipes.stderr)
         self.assertIn("status *args", recipes.stdout)
+        self.assertIn("update-limits *args", recipes.stdout)
+        self.assertEqual(self.calls(), [])
+
+    def test_limit_overrides_and_zero_swap_default_without_memory_high(self):
+        entries = [
+            {"name": "alpha", "ip": "192.168.4.101", "user": "alice", "memory": "32G"},
+            {"name": "bravo", "ip": "192.168.4.102", "user": "bob",
+             "memory": 17179869184, "memory_swap": "20g", "pids_limit": 2048, "cpus": 12.5},
+        ]
+        self.write_config(entries)
+        planned = self.assert_success(self.cli("plan"))["containers"]
+        alpha_run = planned[0]["commands"][0]["argv"]
+        self.assertEqual(planned[0]["desired_limits"], {
+            "memory": "32g", "memory_bytes": 32 * 1024 ** 3,
+            "memory_swap": "32g", "memory_swap_bytes": 32 * 1024 ** 3,
+            "pids_limit": 4096, "cpus": 40.0,
+        })
+        self.assertIn("--memory", alpha_run)
+        self.assertEqual(alpha_run[alpha_run.index("--memory") + 1], "32g")
+        self.assertEqual(alpha_run[alpha_run.index("--memory-swap") + 1], "32g")
+        self.assertNotIn("memory.high", " ".join(alpha_run))
+
+        bravo_run = planned[1]["commands"][0]["argv"]
+        self.assertEqual(bravo_run[bravo_run.index("--memory") + 1], "17179869184")
+        self.assertEqual(bravo_run[bravo_run.index("--memory-swap") + 1], "20g")
+        self.assertEqual(bravo_run[bravo_run.index("--pids-limit") + 1], "2048")
+        self.assertEqual(bravo_run[bravo_run.index("--cpus") + 1], "12.5")
+
+    def test_invalid_and_forbidden_limit_specs_are_rejected(self):
+        invalid_entries = [
+            {"name": "alpha", "ip": "192.168.4.101", "memory_high": "48g"},
+            {"name": "alpha", "ip": "192.168.4.101", "memory-high": "48g"},
+            {"name": "alpha", "ip": "192.168.4.101", "memory_reservation": "48g"},
+            {"name": "alpha", "ip": "192.168.4.101", "memory": "0g"},
+            {"name": "alpha", "ip": "192.168.4.101", "memory": -1},
+            {"name": "alpha", "ip": "192.168.4.101", "memory": True},
+            {"name": "alpha", "ip": "192.168.4.101", "memory": "64tb"},
+            {"name": "alpha", "ip": "192.168.4.101", "memory": "64g", "memory_swap": "32g"},
+            {"name": "alpha", "ip": "192.168.4.101", "pids_limit": 0},
+            {"name": "alpha", "ip": "192.168.4.101", "pids_limit": -1},
+            {"name": "alpha", "ip": "192.168.4.101", "pids_limit": True},
+            {"name": "alpha", "ip": "192.168.4.101", "cpus": 0},
+            {"name": "alpha", "ip": "192.168.4.101", "cpus": "40"},
+            {"name": "alpha", "ip": "192.168.4.101", "cpus": True},
+        ]
+        for entry in invalid_entries:
+            with self.subTest(entry=entry):
+                self.write_config([entry])
+                result = self.cli("status")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["error"]["code"], "input_error")
+        self.assertEqual(self.calls(), [])
+
+    def test_update_limits_dry_run_and_cpu_quota_observation(self):
+        gib = 1024 ** 3
+        self.write_state({"containers": {
+            "bravo": {
+                "id": "stable-bravo", "running": True, "hash": None,
+                "limits": {"memory_bytes": 64 * gib, "memory_swap_bytes": 64 * gib,
+                           "pids_limit": 4096, "cpu_period": 100000, "cpu_quota": 4000000},
+            },
+            "charlie": {
+                "id": "stable-charlie", "running": False, "hash": None,
+                "limits": {"memory_bytes": 0, "memory_swap_bytes": 0, "pids_limit": 2048, "nano_cpus": 0},
+            },
+            "delta": {
+                "id": "stable-delta", "running": True, "hash": None,
+                "limits": {"memory_bytes": 64 * gib, "memory_swap_bytes": 68 * gib, "pids_limit": 8192, "nano_cpus": 0},
+            },
+        }, "groups": {}, "users": {}})
+
+        dry_run = self.assert_success(self.cli("update-limits"))
+        self.assertEqual((dry_run["operation"], dry_run["mode"]), ("update-limits", "dry-run"))
+        by_name = {row["name"]: row for row in dry_run["containers"]}
+        self.assertEqual((by_name["alpha"]["action"], by_name["alpha"]["reason"]), ("skip", "missing"))
+        self.assertEqual((by_name["bravo"]["limits"], by_name["bravo"]["action"]), ("match", "keep"))
+        self.assertEqual(by_name["bravo"]["observed_limits"]["cpus"], 40.0)
+        self.assertEqual((by_name["charlie"]["limits"], by_name["charlie"]["action"], by_name["charlie"]["reason"]),
+                         ("drift", "skip", "stopped"))
+        self.assertEqual(by_name["delta"]["drifted_fields"], ["memory_swap", "pids_limit", "cpus"])
+        self.assertEqual(by_name["delta"]["action"], "update")
+        self.assertEqual(by_name["delta"]["commands"][0]["argv"][4:], [
+            "update", "--memory", "64g", "--memory-swap", "64g", "--pids-limit", "4096", "--cpus", "40", "delta",
+        ])
+        self.assertEqual(self.mutations(), [])
+
+        plain = subprocess.run([sys.executable, str(CLI), "update-limits", "--config", str(self.config)],
+                               cwd=ROOT, env=self.env, stdin=subprocess.DEVNULL, text=True, capture_output=True)
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertIn("sudo -n -- podman update --memory 64g --memory-swap 64g --pids-limit 4096 --cpus 40 delta", plain.stdout)
+        self.assertIn("Dry-run summary: 1 to update, 1 compliant, 2 skipped (0 container restarts).", plain.stdout)
+
+    def test_update_limits_apply_guardrails_live_reconcile_and_partial_failure(self):
+        gib = 1024 ** 3
+        self.write_state({"containers": {
+            "bravo": {
+                "id": "stable-bravo", "running": True, "hash": "keep-hash",
+                "limits": {"memory_bytes": 64 * gib, "memory_swap_bytes": 64 * gib, "pids_limit": 4096, "nano_cpus": 40_000_000_000},
+            },
+            "charlie": {
+                "id": "stable-charlie", "running": True, "hash": "charlie-hash",
+                "limits": {"memory_bytes": 0, "memory_swap_bytes": 0, "pids_limit": 2048, "nano_cpus": 0},
+            },
+            "delta": {
+                "id": "stable-delta", "running": True, "hash": "delta-hash",
+                "limits": {"memory_bytes": 64 * gib, "memory_swap_bytes": 68 * gib, "pids_limit": 8192, "nano_cpus": 0},
+            },
+        }, "groups": {}, "users": {}})
+
+        # Guardrails
+        for bad_args in (
+            ("plan", "--apply"),
+            ("status", "--apply"),
+            ("apply", "--apply", "alpha"),
+            ("update-limits", "--apply"),
+            ("update-limits", "--apply", "--offline", "missing.json", "--all"),
+        ):
+            with self.subTest(bad_args=bad_args):
+                res = self.cli(*bad_args)
+                self.assertEqual(res.returncode, 2, res.stderr)
+                self.assertEqual(json.loads(res.stdout)["error"]["code"], "input_error")
+        self.assertEqual(self.mutations(), [])
+
+        # Partial failure on second update (delta) after charlie succeeded
+        failed = self.cli("update-limits", "--apply", "--all", failure="update_delta")
+        self.assertEqual(failed.returncode, 1)
+        payload = json.loads(failed.stdout)
+        self.assertEqual(payload["error"]["code"], "mutation_error")
+        self.assertEqual([(r["name"], r["outcome"]) for r in payload["completed"]],
+                         [("alpha", "skipped"), ("bravo", "kept"), ("charlie", "updated")])
+        self.assertEqual(payload["partial"]["name"], "delta")
+        self.assertEqual(self.state()["containers"]["charlie"]["id"], "stable-charlie")
+        self.assertEqual(self.state()["containers"]["charlie"]["hash"], "charlie-hash")
+
+        # Re-run --apply via just recipe: charlie is now kept, delta is updated
+        applied = self.assert_success(self.recipe("update-limits", "--apply", "--all"))
+        self.assertEqual([(r["name"], r["outcome"]) for r in applied["containers"]],
+                         [("alpha", "skipped"), ("bravo", "kept"), ("charlie", "kept"), ("delta", "updated")])
+        self.assertEqual(self.state()["containers"]["delta"]["id"], "stable-delta")
+        self.assertEqual(self.state()["containers"]["delta"]["hash"], "delta-hash")
+
+        # Subsequent dry-run shows zero pending updates
+        after = self.assert_success(self.cli("update-limits"))
+        self.assertEqual([(r["name"], r["action"]) for r in after["containers"]],
+                         [("alpha", "skip"), ("bravo", "keep"), ("charlie", "keep"), ("delta", "keep")])
+
+    def test_checked_in_fixture_matches_real_containers_yaml(self):
+        real_config = ROOT / "containers.yaml"
+        fixture = ROOT / "tests" / "fixtures" / "inventory.json"
+        plan_proc = subprocess.run(
+            ["just", "plan", "hornetmj1", "hornetmj2", "hornetmj3", "--config", str(real_config), "--offline", str(fixture), "--json"],
+            cwd=ROOT, env=self.env, stdin=subprocess.DEVNULL, text=True, capture_output=True,
+        )
+        plan_data = self.assert_success(plan_proc)
+        self.assertEqual([row["action"] for row in plan_data["containers"]], ["create", "preserve", "preserve"])
+
+        limits_proc = subprocess.run(
+            ["just", "update-limits", "hornetmj1", "hornetmj2", "hornetmj3", "hornetmj4", "vimkim1", "yeunjun1",
+             "--config", str(real_config), "--offline", str(fixture), "--json"],
+            cwd=ROOT, env=self.env, stdin=subprocess.DEVNULL, text=True, capture_output=True,
+        )
+        limits_data = self.assert_success(limits_proc)
+        by_name = {row["name"]: row for row in limits_data["containers"]}
+        self.assertEqual((by_name["hornetmj1"]["action"], by_name["hornetmj1"]["reason"]), ("skip", "missing"))
+        self.assertEqual(by_name["hornetmj2"]["action"], "update")
+        self.assertEqual((by_name["hornetmj3"]["action"], by_name["hornetmj3"]["reason"]), ("skip", "stopped"))
+        self.assertEqual((by_name["hornetmj4"]["limits"], by_name["hornetmj4"]["action"]), ("match", "keep"))
+        self.assertEqual(by_name["vimkim1"]["drifted_fields"], ["memory", "memory_swap", "pids_limit", "cpus"])
+        self.assertEqual(by_name["yeunjun1"]["drifted_fields"], ["memory_swap", "pids_limit", "cpus"])
         self.assertEqual(self.calls(), [])
 
 

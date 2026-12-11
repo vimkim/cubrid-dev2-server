@@ -22,6 +22,9 @@ plan *args:
 apply *args:
     @uv run --locked --project "{{justfile_directory()}}" python "{{justfile_directory()}}/run_dev_containers.py" apply "$@"
 
+update-limits *args:
+    @uv run --locked --project "{{justfile_directory()}}" python "{{justfile_directory()}}/run_dev_containers.py" update-limits "$@"
+
 run-containers *args:
     @uv run --locked --project "{{justfile_directory()}}" python "{{justfile_directory()}}/run_dev_containers.py" apply "$@"
 

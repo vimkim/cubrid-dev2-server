@@ -2,7 +2,40 @@
   "schema_version": 1,
   "containers": [
     {"name": "hornetmj1", "state": "missing", "container_id": null, "stored_hash": null},
-    {"name": "hornetmj2", "state": "running", "container_id": "fixture-id-2", "stored_hash": null},
-    {"name": "hornetmj3", "state": "stopped", "container_id": "fixture-id-3", "stored_hash": "old-declaration"}
+    {
+      "name": "hornetmj2",
+      "state": "running",
+      "container_id": "fixture-id-2",
+      "stored_hash": null,
+      "limits": {"memory_bytes": 68719476736, "memory_swap_bytes": 73014444032, "pids_limit": 8192, "cpus": 0.0}
+    },
+    {
+      "name": "hornetmj3",
+      "state": "stopped",
+      "container_id": "fixture-id-3",
+      "stored_hash": "old-declaration",
+      "limits": {"memory_bytes": 68719476736, "memory_swap_bytes": 73014444032, "pids_limit": 8192, "cpus": 0.0}
+    },
+    {
+      "name": "hornetmj4",
+      "state": "running",
+      "container_id": "fixture-id-4",
+      "stored_hash": null,
+      "limits": {"memory_bytes": 68719476736, "memory_swap_bytes": 68719476736, "pids_limit": 4096, "cpus": 40.0}
+    },
+    {
+      "name": "vimkim1",
+      "state": "running",
+      "container_id": "fixture-id-vimkim1",
+      "stored_hash": null,
+      "limits": {"memory_bytes": 0, "memory_swap_bytes": 0, "pids_limit": 2048, "cpus": 0.0}
+    },
+    {
+      "name": "yeunjun1",
+      "state": "running",
+      "container_id": "fixture-id-yeunjun1",
+      "stored_hash": null,
+      "limits": {"memory_bytes": 68719476736, "memory_swap_bytes": 73014444032, "pids_limit": 8192, "cpus": 0.0}
+    }
   ]
 }

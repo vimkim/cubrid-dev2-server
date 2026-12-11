@@ -1,4 +1,6 @@
 # containers.yaml
+# Defaults applied when omitted: memory: 64g, memory_swap: 64g (0 swap), pids_limit: 4096, cpus: 40.
+# Optional per-container overrides use those same keys; memory_high / memory_reservation are disallowed.
 containers:
   - name: hornetmj1
     ip: 192.168.4.101

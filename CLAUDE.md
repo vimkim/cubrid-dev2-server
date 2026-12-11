@@ -38,19 +38,25 @@ just build-rocky8-ubi-init          # rocky8 + systemd, versioned Podman image
 # or
 just build-ubuntu24                 # separate Ubuntu example image
 
-# 3. Inspect, preview, and apply an explicit roster selection
+# 3. Inspect, preview, apply, and reconcile limits on an explicit roster selection
 just status vimkim1
 just plan vimkim1
 just apply vimkim1
+just update-limits vimkim1            # dry-run preview of live podman update
+just update-limits --apply vimkim1    # apply live limits without container restart
 ```
 
-The [README](README.md#run-containers) documents the command options, locked
-Python environment, offline fixtures, and JSON output. `just run-containers`
-is an alias for `just apply`.
+The [README](README.md#run-containers) documents the command options, default
+resource limits (`--memory 64g --memory-swap 64g --pids-limit 4096 --cpus 40`,
+explicitly **no `MemoryHigh`** to avoid `reclaim_high` thrashing), YAML
+overrides, locked Python environment, offline fixtures, and JSON output.
+`just run-containers` is an alias for `just apply`.
 
 The launcher creates missing containers and preserves every existing container.
-Declaration drift compares the stored label with the YAML entry. It does not
-verify runtime configuration or account readiness. If provisioning fails after
+Declaration drift compares the stored `spec-hash` label with the raw YAML
+entry, while runtime resource drift compares `HostConfig` limits against the
+declared defaults/overrides (`limits: match|drift`). It does not verify image
+contents, mounts, account readiness, or SSH access. If provisioning fails after
 creation, repair the account manually. A retry preserves the container.
 
 ---
@@ -69,8 +75,8 @@ creation, repair the account manually. A retry preserves the container.
 | -------------------------- | ----------------------------------------------------------------------------- |
 | `AGENTS.md`                | Concise agent workflow guidance for roster, checks, and reference docs        |
 | `podman-network.sh`        | Creates the `dev2-net` ipvlan L2 network (idempotent; reads `DEV/SUBNET/GW`)  |
-| `containers.yaml`          | Declarative roster: name → ip → user                                          |
-| `run_dev_containers.py`    | Roster observation, plan, and create-or-preserve execution                   |
+| `containers.yaml`          | Declarative roster: name → ip → user (+ optional resource limit overrides)   |
+| `run_dev_containers.py`    | Roster observation, plan, create-or-preserve, and live `update-limits` CLI    |
 | `justfile`                 | Locked roster commands, verification, image builds, and one-off examples      |
 | `tests/`                   | CLI tests and offline inventory fixtures (`tests/fixtures/inventory.json`)    |
 | `rocky8/Dockerfile`        | Rocky 8.10 + systemd + sshd + dev tools (`@Development Tools`, cmake, ninja, jdk8, systemtap, ncurses) |
@@ -115,6 +121,10 @@ sudo podman exec -it --user vimkim vimkim1 bash
 # Tear down + recreate a single container (preserves /home via vol-<name>)
 sudo podman rm -f vimkim1
 just apply vimkim1
+
+# Reconcile resource limits on running containers without restarting them
+just update-limits vimkim1 vimkim2           # dry-run preview
+just update-limits --apply vimkim1 vimkim2   # apply live podman update
 
 # Recover from "IP address already in use" after a network recreate
 # (see README.md — involves stopping podman/conmon and flushing route + neigh caches)

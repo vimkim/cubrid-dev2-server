@@ -1,9 +1,12 @@
 # Agent guidance
 
-Use `just status`, `just plan`, and `just apply` for the container roster. Pass
-exact names to `just apply`, or pass `--all` for the whole roster. Review the
-plan before applying changes. Existing containers are preserved, including
-stopped and drifted containers.
+Use `just status`, `just plan`, `just apply`, and `just update-limits` for the
+container roster. Pass exact names to `just apply`, or pass `--all` for the
+whole roster. `just update-limits` runs in dry-run preview mode by default and
+reconciles running containers' resource limits without restarting them when
+passed `--apply` with exact names or `--all`. Review the plan before applying
+changes. Existing containers are preserved, including stopped and drifted
+containers.
 
 Use `just sync` for the locked Python environment and `just check` to run the
 lock and CLI tests. The [README](README.md#run-containers) documents offline
