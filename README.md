@@ -46,8 +46,9 @@ to `localhost/local/r8-systemd:250708-ubi-init`. To build that Podman image, run
 
 ## Run containers
 
-Install [uv](https://docs.astral.sh/uv/) and `just`. Run `just sync` to create
-the project-local Python environment from `uv.lock`. The recipes use this
+Install [uv](https://docs.astral.sh/uv/) and `just`. Run `just sync` (or `just install`) to create
+the project-local Python environment from `uv.lock` and install the bundled
+agent skills (`just sync-skills` installs only the skills). The recipes use this
 environment without activation or an ambient PyYAML installation.
 
 ```bash
@@ -212,16 +213,17 @@ XFS does **not** support shrinking; merging or splitting volumes requires deleti
 
 ## Agent Skills (`npx skills`)
 
-Install all `dev2` operational skills from this repository:
+Install all `dev2` operational skills from this repository via `npx skills` or
+from a local checkout via `just`:
 
 ```bash
+# Via npx skills (from GitHub)
 npx skills add vimkim/cubrid-dev2-server
-```
-
-Or install an individual skill with `--skill <name>`:
-
-```bash
 npx skills add vimkim/cubrid-dev2-server --skill dev2-nvme
+
+# From a local checkout (~/.agents/skills + symlinks for Claude, Codex, Antigravity)
+just sync-skills        # skills only (supports --dry-run)
+just sync               # locked Python env + skills (alias: just install)
 ```
 
 | Skill | Purpose |

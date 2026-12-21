@@ -87,6 +87,7 @@ creation, repair the account manually. A retry preserves the container.
 | `cpu-performance/`         | Host CPU `performance` governor RCA (`README.md`) and TuneD/cpupower scripts  |
 | `nvme/`                    | NVMe SSD allocation map (`/mnt/nvme/data-1`–`data-8`) and LVM/XFS runbook     |
 | `skills/`                  | `npx skills`-installable dev2 operational skills (`dev2-*`)                   |
+| `utils/sync-skills.sh`     | Installs `skills/` into `~/.agents/skills` and links Claude/Codex/Antigravity |
 | `utils/podman-multiexec.sh`| Copy & run a shell script across containers matching a name filter            |
 | `README.md`                | Human-facing setup notes + troubleshooting (IP-in-use, image-size FAQ)        |
 

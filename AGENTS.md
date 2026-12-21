@@ -8,8 +8,9 @@ passed `--apply` with exact names or `--all`. Review the plan before applying
 changes. Existing containers are preserved, including stopped and drifted
 containers.
 
-Use `just sync` for the locked Python environment and `just check` to run the
-lock and CLI tests. The [README](README.md#run-containers) documents offline
+Use `just sync` (alias `just install`) for the locked Python environment and
+bundled agent skills, `just sync-skills` to install only the bundled skills, and
+`just check` to run the lock and CLI tests. The [README](README.md#run-containers) documents offline
 fixtures, JSON output, sudo access, and partial provisioning failures. The
 Ubuntu and CentOS example recipes are separate from the roster workflow.
 
