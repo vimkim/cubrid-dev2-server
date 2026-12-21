@@ -14,5 +14,10 @@ fixtures, JSON output, sudo access, and partial provisioning failures. The
 Ubuntu and CentOS example recipes are separate from the roster workflow.
 
 See [cpu-performance/README.md](cpu-performance/README.md) ([한국어](cpu-performance/README.ko.md)) for the host CPU
-`performance` governor configuration, SSOT guide, and RCA, and
-[centos6/README.md](centos6/README.md) for legacy CentOS 6 container notes.
+`performance` governor configuration, SSOT guide, and RCA,
+[nvme/README.md](nvme/README.md) ([한국어](nvme/README.ko.md)) for the NVMe SSD
+allocation table (`/mnt/nvme/data-1`–`data-8`) and LVM/XFS reallocation runbook,
+[centos6/README.md](centos6/README.md) for legacy CentOS 6 container notes, and
+[skills/](skills/) for `npx skills`-installable server management skills. Keep
+the NVMe and IP-band tables in `nvme/` and `skills/` in sync whenever
+allocations change.

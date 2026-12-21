@@ -14,6 +14,8 @@ Server-wide operational notes, IP allocations, and incident references are track
 | `rocky8/`, `rocky9/`, `rocky9-ubi-init/`, `ubuntu24/` | Container image definitions (default roster image uses `rocky8`) |
 | [centos6/README.md](centos6/README.md) | Legacy CentOS 6 container run, SSH, and CUBRID build caveats |
 | [cpu-performance/README.md](cpu-performance/README.md) ([한국어](cpu-performance/README.ko.md)) | Host CPU `performance` governor RCA, TuneD/`tuned-ppd` fix, SSOT guide, and scripts |
+| [nvme/README.md](nvme/README.md) ([한국어](nvme/README.ko.md)) | NVMe SSD allocation map (`/mnt/nvme/data-1`–`data-8`), usage, and LVM/XFS merge-split runbook |
+| [skills/](skills/) | `npx skills`-installable agent skills for dev2 operations |
 | `utils/podman-multiexec.sh` | Batch script runner across filtered containers |
 
 ## Configure podman network (ipvlan)
@@ -190,6 +192,46 @@ See [cpu-performance/README.md](cpu-performance/README.md) ([한국어](cpu-perf
 maintainer SSOT guide, chronology of earlier attempts, verification commands, and legacy helper scripts.
 
 For interactive or scripted inspection, verification, and safe mode switching across all 5 CPU policy layers, use [cpuperf-tui](https://github.com/vimkim/cpuperf-tui) (`uv tool install git+https://github.com/vimkim/cpuperf-tui`, then `cpuperf status` / `plan` / `apply` / `tui`).
+
+## NVMe SSD Storage
+
+`dev2` provides 8 dedicated ~465.52 GiB XFS Logical Volumes (`nvme/data-1`–`data-8` on `nvme0n1`) for I/O-heavy builds, tests, and large files ([RND-2534](http://jira.cubrid.com/browse/RND-2534)):
+
+| Mount Path | Owner | Container Prefix | Notes |
+|---|---|---|---|
+| `/mnt/nvme/data-1` | `hornetmj` | `hornetmj` | |
+| `/mnt/nvme/data-2` | `lht1199` | `lht1199` | |
+| `/mnt/nvme/data-3` | `youngjun9072` | `youngjun` | |
+| `/mnt/nvme/data-4` | `hgryoo` | `hgryoo` | Reserved; currently not using the server |
+| `/mnt/nvme/data-5` | `vimkim` | `vimkim` | |
+| `/mnt/nvme/data-6` | `yeunjunlee` | `yeunjun` | |
+| `/mnt/nvme/data-7` | `H2SU` | `heexoo` | |
+| `/mnt/nvme/data-8` | `InChiJun` | `chijun` | |
+
+XFS does **not** support shrinking; merging or splitting volumes requires deleting and recreating LVs after backing up all data. See [nvme/README.md](nvme/README.md) ([한국어](nvme/README.ko.md)) for performance expectations, Podman bind-mount usage, and the full LVM/XFS reallocation procedure.
+
+## Agent Skills (`npx skills`)
+
+Install all `dev2` operational skills from this repository:
+
+```bash
+npx skills add vimkim/cubrid-dev2-server
+```
+
+Or install an individual skill with `--skill <name>`:
+
+```bash
+npx skills add vimkim/cubrid-dev2-server --skill dev2-nvme
+```
+
+| Skill | Purpose |
+|---|---|
+| [`dev2-nvme`](skills/dev2-nvme/SKILL.md) | NVMe owner lookup (`/mnt/nvme/data-1`–`data-8`), live usage checks, Podman mounts, and LVM/XFS merge/split runbook |
+| [`dev2-containers`](skills/dev2-containers/SKILL.md) | Roster `status`/`plan`/`apply`, live `update-limits`, 64G/0-swap policy, `podman-multiexec.sh`, and image builds |
+| [`dev2-cpu-governor`](skills/dev2-cpu-governor/SKILL.md) | Rocky 9 CPU `performance` governor 5-layer SSOT verification, `cpuperf-tui`, and policy switching/rollback |
+| [`dev2-network`](skills/dev2-network/SKILL.md) | `dev2-net` ipvlan L2 setup, teammate IP/UID bands, `"IP address already in use"` recovery, and CentOS 6 SSH |
+| [`dev2-host-triage`](skills/dev2-host-triage/SKILL.md) | Read-only incident diagnosis for slowness, PSI/swap thrashing, OOM, cgroup drift, and disk/NVMe usage by owner |
+| [`dev2-member-lifecycle`](skills/dev2-member-lifecycle/SKILL.md) | Teammate onboarding, slot expansion/pausing (`enabled: false`), and safe offboarding checklists |
 
 ## Utility Scripts
 

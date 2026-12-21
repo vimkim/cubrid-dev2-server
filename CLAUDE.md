@@ -85,6 +85,8 @@ creation, repair the account manually. A retry preserves the container.
 | `ubuntu24/Dockerfile`      | **Non-systemd** Ubuntu 24 image — runs `sshd -D` via ENTRYPOINT; hardcodes user `vimkim` |
 | `centos6/README.md`        | Legacy CentOS 6 one-off run, manual `sshd`, and CUBRID build caveats          |
 | `cpu-performance/`         | Host CPU `performance` governor RCA (`README.md`) and TuneD/cpupower scripts  |
+| `nvme/`                    | NVMe SSD allocation map (`/mnt/nvme/data-1`–`data-8`) and LVM/XFS runbook     |
+| `skills/`                  | `npx skills`-installable dev2 operational skills (`dev2-*`)                   |
 | `utils/podman-multiexec.sh`| Copy & run a shell script across containers matching a name filter            |
 | `README.md`                | Human-facing setup notes + troubleshooting (IP-in-use, image-size FAQ)        |
 
